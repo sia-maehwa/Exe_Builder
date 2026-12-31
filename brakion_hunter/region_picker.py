@@ -1,0 +1,62 @@
+from __future__ import annotations
+
+import tkinter as tk
+from tkinter import ttk, messagebox
+from PIL import ImageTk
+
+from .core import NormalizedRegion, ProfileStore
+
+
+class RegionPicker(tk.Toplevel):
+    def __init__(self, master, image, key: str, profile_key: str, store: ProfileStore):
+        super().__init__(master)
+        self.title(f'인식 영역 지정: {key}')
+        self.transient(master)
+        self.grab_set()
+        self.key = key
+        self.profile_key = profile_key
+        self.store = store
+        self.original_size = image.size
+        self.scale = min(1100 / image.width, 650 / image.height, 1.0)
+        image = image.resize((int(image.width * self.scale), int(image.height * self.scale)))
+        self.photo = ImageTk.PhotoImage(image)
+        ttk.Label(self, text='마우스로 영역을 드래그한 뒤 저장하세요.').pack(anchor='w', padx=8, pady=8)
+        self.canvas = tk.Canvas(self, width=image.width, height=image.height, cursor='crosshair')
+        self.canvas.pack(padx=8, pady=4)
+        self.canvas.create_image(0, 0, image=self.photo, anchor='nw')
+        self.start = None
+        self.rect = None
+        self.box = None
+        self.canvas.bind('<ButtonPress-1>', self._down)
+        self.canvas.bind('<B1-Motion>', self._drag)
+        self.canvas.bind('<ButtonRelease-1>', self._up)
+        buttons = ttk.Frame(self)
+        buttons.pack(fill='x', padx=8, pady=8)
+        ttk.Button(buttons, text='저장', command=self._save).pack(side='right')
+        ttk.Button(buttons, text='취소', command=self.destroy).pack(side='right', padx=6)
+
+    def _down(self, event):
+        self.start = (event.x, event.y)
+        if self.rect:
+            self.canvas.delete(self.rect)
+        self.rect = self.canvas.create_rectangle(event.x, event.y, event.x, event.y, outline='#00aa77', width=2)
+
+    def _drag(self, event):
+        if self.start and self.rect:
+            self.canvas.coords(self.rect, *self.start, event.x, event.y)
+
+    def _up(self, event):
+        if not self.start:
+            return
+        x1, y1 = self.start
+        self.box = (round(min(x1, event.x) / self.scale), round(min(y1, event.y) / self.scale),
+                    round(max(x1, event.x) / self.scale), round(max(y1, event.y) / self.scale))
+
+    def _save(self):
+        try:
+            region = NormalizedRegion.from_pixels(self.box, self.original_size)
+            self.store.set_region(self.profile_key, self.key, region)
+            self.master.status.set(f'{self.key} 영역을 저장했습니다.')
+            self.destroy()
+        except (TypeError, ValueError) as exc:
+            messagebox.showerror('영역 저장 실패', str(exc), parent=self)

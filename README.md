@@ -1,35 +1,43 @@
 # Brakion Hunter
 
-Windows 10/11 x64 local screen-analysis prototype.
+Windows 10/11 x64 local visual-analysis starter.
 
-## Scope
+## Current scope
 
-This repository starts with a local visual-analysis companion. It captures visible desktop pixels, lets the operator define normalized screen regions, reads countdown text locally, and records cooldowns manually.
+This repository contains a desktop screen-analysis companion. It captures visible monitor pixels, stores normalized screen regions, performs local OCR on a selected region, parses countdown strings, and records skill cooldowns manually.
 
-It does not access or modify game memory, inject code, inspect network traffic, or send game input. It is intended for visual analysis and testing in software environments the operator owns or is authorized to test.
+It does not read or modify game memory, inject code, intercept packets, change game files, or send game input. Use it only in software environments you own or are authorized to test.
 
 ## Features
 
-- Per-monitor screen detection and capture
-- Resolution-independent regions stored as normalized coordinates
-- Local OCR and countdown parsing
-- Local profile storage under `%LOCALAPPDATA%\BrakionHunter`
-- Skill cooldown tracking
-- Windows EXE build through GitHub Actions
+- Monitor enumeration and screen capture with MSS
+- Resolution-independent region profiles
+- Local OCR through RapidOCR
+- Countdown parsing for `mm:ss`, Korean minute/second text, and seconds-only values
+- Local cooldown timers for Rampage and Full Bloom
+- Windows 10/11 build through GitHub Actions
 
-## Development
+## Run from source
 
-- Python 3.11 x64
-- Windows 10/11 x64
-- `python -m pip install -r requirements.txt`
-- `python main.py`
+Install Python 3.11 x64, then run:
 
-## Build
+```powershell
+py -3.11 -m venv .venv
+.venv\Scripts\activate
+python -m pip install -r requirements.txt
+python main.py
+```
 
-Run `build_windows.bat` on Windows, or manually trigger the **Build Windows EXE** workflow.
+## Build EXE
 
-The workflow uploads `BrakionHunter.exe` as a GitHub Actions artifact.
+Run `build_windows.bat` on Windows, or use Actions → Build Windows EXE. The workflow uploads `BrakionHunter.exe` as an artifact.
 
 ## Tests
 
-Run `python -m unittest discover -s tests -v`.
+```powershell
+python -m unittest discover -s tests -v
+```
+
+## Notes
+
+Profiles are stored under `%LOCALAPPDATA%\BrakionHunter`. The first release is an analysis prototype; actual UI recognition must be calibrated against screenshots from the target application.
