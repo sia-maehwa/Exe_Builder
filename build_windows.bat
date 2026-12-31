@@ -10,7 +10,7 @@ python -m pip install -r requirements.txt
 if errorlevel 1 goto :error
 python -m unittest discover -s tests -v
 if errorlevel 1 goto :error
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name BrakionHunter --collect-all rapidocr_onnxruntime main.py
+python -m PyInstaller --noconfirm --clean --onefile --windowed --name BrakionHunter --collect-all rapidocr_onnxruntime --collect-all onnxruntime main.py
 if errorlevel 1 goto :error
 echo Build complete: dist\BrakionHunter.exe
 pause
