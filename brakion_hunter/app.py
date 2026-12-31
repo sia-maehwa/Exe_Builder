@@ -155,6 +155,22 @@ class HunterApp(tk.Tk):
         self.after(250, self._tick)
 
 
+def set_windows_dpi_awareness():
+    """Make screen coordinates use physical pixels on mixed-DPI Windows displays."""
+    import ctypes
+    try:
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # PER_MONITOR_AWARE_V2
+    except Exception:
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)  # PROCESS_PER_MONITOR_DPI_AWARE
+        except Exception:
+            try:
+                ctypes.windll.user32.SetProcessDPIAware()
+            except Exception:
+                pass
+
+
 def main():
+    set_windows_dpi_awareness()
     app = HunterApp()
     app.mainloop()
