@@ -1,36 +1,42 @@
 # Brakion Hunter
 
-Windows 10/11 x64 local visual-analysis starter.
+Windows 10/11 x64 local screen-analysis prototype.
 
-## Current scope
+## Current features
 
-This repository contains a desktop screen-analysis companion. It captures visible monitor pixels, stores normalized screen regions, performs local OCR on a selected region, parses countdown strings, and records skill cooldowns manually.
+- Monitor enumeration and screen capture
+- Resolution-independent normalized screen regions
+- Local OCR of the boss name and countdown regions
+- Optional boss appearance template matching from a user-selected screenshot crop
+- Visual health-bar fill estimation from a tightly cropped bar interior
+- Combat-state analysis: boss found, tracking, observed health decrease, target lost, and possible defeat
+- Manual cooldown records for Rampage (E) and Full Bloom (T)
+- PC-specific local profiles under `%LOCALAPPDATA%\\BrakionHunter`
+- GitHub Actions Windows EXE build
 
-It does not read or modify game memory, inject code, intercept packets, change game files, or send game input. Use it only in software environments you own or are authorized to test.
+## Important limitations
 
-## Features
+All combat data is estimated from visible pixels. A 2D screen position alone cannot prove 3D range, facing, or whether a dash will connect. A disappearing health bar is not treated as a confirmed kill. The app does not access or change game memory, inject code, inspect network traffic, or send game input.
 
-- Monitor enumeration and screen capture with MSS
-- Resolution-independent region profiles
-- Local OCR through RapidOCR
-- Countdown parsing for `mm:ss`, Korean minute/second text, and seconds-only values
-- Local cooldown timers for Rampage and Full Bloom
-- Windows 10/11 build through GitHub Actions
+## Calibrate
+
+1. Select the display where the authorized test application is visible.
+2. Capture a frame.
+3. Mark the boss-name OCR region.
+4. Mark the boss-health bar's colored interior only (exclude border, icons, and text).
+5. Mark a distinctive boss model crop as a template. Choose a stable visual part, not a large animated effect.
+6. Start combat monitoring and review the state and confidence values.
 
 ## Run from source
 
-Install Python 3.11 x64, then run:
+Install Python 3.11 x64, then:
 
 ```powershell
 py -3.11 -m venv .venv
-.venv\Scripts\activate
+.venv\\Scripts\\activate
 python -m pip install -r requirements.txt
 python main.py
 ```
-
-## Build EXE
-
-Run `build_windows.bat` on Windows, or use Actions → Build Windows EXE. The workflow uploads `BrakionHunter.exe` as an artifact.
 
 ## Tests
 
@@ -38,6 +44,6 @@ Run `build_windows.bat` on Windows, or use Actions → Build Windows EXE. The wo
 python -m unittest discover -s tests -v
 ```
 
-## Notes
+## Build
 
-Profiles are stored under `%LOCALAPPDATA%\BrakionHunter`. The first release is an analysis prototype; actual UI recognition must be calibrated against screenshots from the target application.
+Push to `main` or manually trigger Actions → Build Windows EXE. The workflow uploads `BrakionHunter.exe` as an artifact.

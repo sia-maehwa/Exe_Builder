@@ -1,64 +1,102 @@
 from __future__ import annotations
 
+import hashlib
 import time
 import tkinter as tk
 from tkinter import ttk, messagebox
 from PIL import ImageTk
 
 from .capture import DisplayInfo, capture_display, list_displays
-from .core import LocalOCR, NormalizedRegion, ProfileStore, app_data_dir, parse_countdown
+from .combat import BossTemplateTracker, CombatAnalyzer, HealthBarReader
+from .core import LocalOCR, ProfileStore, app_data_dir
 
 COOLDOWNS = {'맹습 (E)': 11, '낙화참 · 만개 (T)': 12}
-REGIONS = {'보스 이름': 'boss_name', '보스 타이머': 'boss_timer', '보스 체력바': 'boss_hp'}
+REGIONS = {
+    '보스 이름': 'boss_name',
+    '보스 타이머': 'boss_timer',
+    '보스 체력바 내부': 'boss_hp',
+    '브라키온 외형 템플릿': 'boss_template',
+}
 
 
 class HunterApp(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title('Brakion Hunter 0.1.1')
-        self.geometry('1100x760')
-        self.minsize(850, 600)
+        self.title('Brakion Hunter 0.2.0')
+        self.geometry('1180x850')
+        self.minsize(920, 680)
         self.store = ProfileStore(app_data_dir() / 'profiles.json')
         self.ocr = LocalOCR()
+        self.health_reader = HealthBarReader()
+        self.template_tracker = BossTemplateTracker()
+        self.combat = CombatAnalyzer('브라키온')
         self.displays: list[DisplayInfo] = []
         self.display: DisplayInfo | None = None
         self.frame = None
         self.preview_ref = None
         self.cooldown_ends: dict[str, float] = {}
+        self.cooldown_vars: dict[str, tk.StringVar] = {}
+        self.combat_monitoring = False
+        self.monitor_interval_ms = 900
         self.status = tk.StringVar(value='모니터를 선택하세요.')
-        self.timer_text = tk.StringVar(value='타이머: 인식 대기')
+        self.timer_text = tk.StringVar(value='보스 타이머: 인식 대기')
+        self.combat_state_text = tk.StringVar(value='전투 상태: 대기')
+        self.combat_detail_text = tk.StringVar(value='전투 분석을 시작하면 인식 결과가 표시됩니다.')
+        self.target_text = tk.StringVar(value='대상 위치: 미확인')
+        self.health_text = tk.StringVar(value='보스 체력: 미측정')
         self._build()
         self.refresh_displays()
-        self.after(500, self._tick)
+        self.after(250, self._tick)
 
     def _build(self):
         root = ttk.Frame(self, padding=12)
         root.pack(fill='both', expand=True)
         ttk.Label(root, text='BRAKION HUNTER', font=('Segoe UI', 20, 'bold')).pack(anchor='w')
-        ttk.Label(root, text='LOCAL SCREEN ANALYSIS · WINDOWS 10 / 11').pack(anchor='w', pady=(0, 10))
-        bar = ttk.Frame(root)
-        bar.pack(fill='x', pady=4)
+        ttk.Label(root, text='LOCAL COMBAT VISION · WINDOWS 10 / 11').pack(anchor='w', pady=(0, 10))
+
+        display_bar = ttk.Frame(root)
+        display_bar.pack(fill='x', pady=4)
         self.display_var = tk.StringVar()
-        self.combo = ttk.Combobox(bar, textvariable=self.display_var, state='readonly', width=48)
+        self.combo = ttk.Combobox(display_bar, textvariable=self.display_var, state='readonly', width=48)
         self.combo.pack(side='left', padx=(0, 8))
         self.combo.bind('<<ComboboxSelected>>', self._select_display)
-        ttk.Button(bar, text='모니터 새로 검색', command=self.refresh_displays).pack(side='left')
-        ttk.Button(bar, text='화면 캡처', command=self.capture_once).pack(side='left', padx=6)
-        ttk.Button(bar, text='실시간 미리보기', command=self.toggle_live).pack(side='left')
+        ttk.Button(display_bar, text='모니터 새로 검색', command=self.refresh_displays).pack(side='left')
+        ttk.Button(display_bar, text='화면 캡처', command=self.capture_once).pack(side='left', padx=6)
+        ttk.Button(display_bar, text='실시간 미리보기', command=self.toggle_live).pack(side='left')
+
         self.preview = ttk.Label(root, text='화면 미리보기가 여기에 표시됩니다.', anchor='center')
-        self.preview.pack(fill='both', expand=True, pady=10)
-        region_bar = ttk.LabelFrame(root, text='인식 영역 설정', padding=8)
+        self.preview.pack(fill='both', expand=True, pady=8)
+
+        region_bar = ttk.LabelFrame(root, text='전투 인식 영역 설정', padding=8)
         region_bar.pack(fill='x')
         for label, key in REGIONS.items():
-            ttk.Button(region_bar, text=f'{label} 영역 지정', command=lambda k=key: self.pick_region(k)).pack(side='left', padx=4)
-        ttk.Button(region_bar, text='보스 타이머 OCR', command=self.read_timer).pack(side='left', padx=4)
-        ttk.Label(root, textvariable=self.timer_text, font=('Segoe UI', 14, 'bold')).pack(anchor='w', pady=8)
-        skills = ttk.LabelFrame(root, text='수동 쿨타임 기록', padding=8)
-        skills.pack(fill='x')
+            ttk.Button(region_bar, text=f'{label} 지정', command=lambda k=key: self.pick_region(k)).pack(side='left', padx=3, pady=2)
+
+        combat_box = ttk.LabelFrame(root, text='브라키온 전투 분석', padding=8)
+        combat_box.pack(fill='x', pady=(8, 0))
+        actions = ttk.Frame(combat_box)
+        actions.pack(fill='x')
+        ttk.Button(actions, text='현재 화면 분석', command=self.analyze_current_frame).pack(side='left', padx=3)
+        self.monitor_button = ttk.Button(actions, text='전투 감시 시작', command=self.toggle_combat_monitor)
+        self.monitor_button.pack(side='left', padx=3)
+        ttk.Button(actions, text='전투 상태 초기화', command=self.reset_combat).pack(side='left', padx=3)
+        ttk.Label(combat_box, textvariable=self.combat_state_text, font=('Segoe UI', 15, 'bold')).pack(anchor='w', pady=(8, 2))
+        ttk.Label(combat_box, textvariable=self.combat_detail_text, wraplength=1080).pack(anchor='w')
+        metrics = ttk.Frame(combat_box)
+        metrics.pack(fill='x', pady=(6, 0))
+        ttk.Label(metrics, textvariable=self.health_text).pack(side='left', padx=(0, 20))
+        ttk.Label(metrics, textvariable=self.target_text).pack(side='left', padx=(0, 20))
+        ttk.Label(metrics, textvariable=self.timer_text).pack(side='left')
+
+        skill_box = ttk.LabelFrame(root, text='스킬 쿨타임 기록', padding=8)
+        skill_box.pack(fill='x', pady=(8, 0))
         for name in COOLDOWNS:
-            ttk.Button(skills, text=f'{name} 사용 기록', command=lambda n=name: self.record_cooldown(n)).pack(side='left', padx=4)
-            ttk.Label(skills, textvariable=self._cooldown_var(name)).pack(side='left', padx=(0, 12))
+            ttk.Button(skill_box, text=f'{name} 사용 기록', command=lambda n=name: self.record_cooldown(n)).pack(side='left', padx=4)
+            var = tk.StringVar(value='준비')
+            self.cooldown_vars[name] = var
+            ttk.Label(skill_box, textvariable=var, width=8).pack(side='left', padx=(0, 14))
         ttk.Label(root, textvariable=self.status).pack(anchor='w', pady=(8, 0))
+        ttk.Label(root, text='참고: 화면 분석은 시각적 추정입니다. 게임 내부 데이터 접근 및 게임 입력 전송은 하지 않습니다.', foreground='#666').pack(anchor='w')
 
     def refresh_displays(self):
         self.displays = list_displays()
@@ -81,6 +119,21 @@ class HunterApp(tk.Tk):
             raise RuntimeError('먼저 모니터를 선택하세요.')
         return self.store.key(self.display.name, self.display.width, self.display.height, 1.0)
 
+    def _template_path(self):
+        key = hashlib.sha1(self._profile_key().encode('utf-8')).hexdigest()[:16]
+        folder = app_data_dir() / 'templates'
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder / f'{key}_brakion.png'
+
+    def on_region_saved(self, key: str, image=None):
+        if key == 'boss_template' and image is not None:
+            path = self._template_path()
+            image.save(path, format='PNG')
+            self.template_tracker.set_template(image)
+            self.status.set(f'브라키온 템플릿 저장 완료: {image.width}×{image.height}')
+        else:
+            self.status.set(f'{key} 인식 영역 저장 완료')
+
     def capture_once(self):
         if not self.display:
             return
@@ -92,7 +145,7 @@ class HunterApp(tk.Tk):
         if self.frame is None:
             return
         image = self.frame.copy()
-        image.thumbnail((1000, 520))
+        image.thumbnail((1080, 500))
         self.preview_ref = ImageTk.PhotoImage(image)
         self.preview.configure(image=self.preview_ref, text='')
 
@@ -120,27 +173,83 @@ class HunterApp(tk.Tk):
         from .region_picker import RegionPicker
         RegionPicker(self, self.frame.copy(), key, self._profile_key(), self.store)
 
-    def read_timer(self):
+    def _load_template(self):
+        path = self._template_path()
+        return self.template_tracker.load(path)
+
+    def _read_region_text(self, name: str) -> str:
+        region = self.store.get_region(self._profile_key(), name)
+        if region is None or self.frame is None:
+            return ''
+        return self.ocr.read(region.crop(self.frame))
+
+    def analyze_current_frame(self):
         if self.frame is None:
             self.capture_once()
         if self.frame is None:
             return
-        region = self.store.get_region(self._profile_key(), 'boss_timer')
-        if region is None:
-            messagebox.showinfo('영역 미설정', '먼저 보스 타이머 영역을 지정하세요.')
+        try:
+            name_text = self._read_region_text('boss_name')
+            timer_text = self._read_region_text('boss_timer')
+            timer_seconds = None
+            if timer_text:
+                from .core import parse_countdown
+                timer_seconds = parse_countdown(timer_text)
+            self.timer_text.set(f'보스 타이머: {timer_text or "미인식"}' + (f' ({timer_seconds}초)' if timer_seconds is not None else ''))
+
+            hp_ratio = None
+            hp_region = self.store.get_region(self._profile_key(), 'boss_hp')
+            if hp_region is not None:
+                hp_ratio = self.health_reader.read(hp_region.crop(self.frame))
+            if hp_ratio is None:
+                self.health_text.set('보스 체력: 영역 미설정/판독 불가')
+            else:
+                self.health_text.set(f'보스 체력바 추정: {hp_ratio * 100:.1f}%')
+
+            if self.template_tracker.template_gray is None:
+                self._load_template()
+            template = self.template_tracker.match(self.frame)
+            result = self.combat.analyze(name_text, hp_ratio, template)
+            self.combat_state_text.set(f'전투 상태: {result.state.value}')
+            self.combat_detail_text.set(f'{result.recommendation}  |  {result.details}  |  이름 OCR: {name_text or "미인식"}  |  템플릿 점수: {result.template_score:.3f}')
+            if template.found and template.box:
+                x, y, w, h = template.box
+                self.target_text.set(f'대상 위치: 중심 ({x + w // 2}, {y + h // 2}) px · 일치도 {template.score:.3f}')
+            else:
+                self.target_text.set('대상 위치: 템플릿 미검출')
+            self.status.set('화면 전투 분석 완료')
+        except Exception as exc:
+            self.status.set(f'전투 분석 오류: {exc}')
+            messagebox.showerror('전투 분석 오류', str(exc))
+
+    def toggle_combat_monitor(self):
+        self.combat_monitoring = not self.combat_monitoring
+        self.monitor_button.configure(text='전투 감시 중지' if self.combat_monitoring else '전투 감시 시작')
+        if self.combat_monitoring:
+            self.status.set('전투 감시 시작: 화면을 주기적으로 분석합니다.')
+            self._combat_tick()
+        else:
+            self.status.set('전투 감시를 중지했습니다.')
+
+    def _combat_tick(self):
+        if not self.combat_monitoring or not self.display:
             return
         try:
-            text = self.ocr.read(region.crop(self.frame))
-            seconds = parse_countdown(text)
-            self.timer_text.set(f'인식 결과: {text or "문자 없음"} · {seconds if seconds is not None else "판독 실패"}')
+            self.frame = capture_display(self.display)
+            self._show_preview()
+            self.analyze_current_frame()
         except Exception as exc:
-            messagebox.showerror('OCR 오류', str(exc))
+            self.status.set(f'전투 감시 오류: {exc}')
+        if self.combat_monitoring:
+            self.after(self.monitor_interval_ms, self._combat_tick)
 
-    def _cooldown_var(self, name: str):
-        if not hasattr(self, 'cooldown_vars'):
-            self.cooldown_vars = {}
-        self.cooldown_vars[name] = tk.StringVar(value='준비')
-        return self.cooldown_vars[name]
+    def reset_combat(self):
+        self.combat = CombatAnalyzer('브라키온')
+        self.combat_state_text.set('전투 상태: 대기')
+        self.combat_detail_text.set('전투 상태를 초기화했습니다.')
+        self.health_text.set('보스 체력: 미측정')
+        self.target_text.set('대상 위치: 미확인')
+        self.status.set('전투 상태 초기화 완료')
 
     def record_cooldown(self, name: str):
         self.cooldown_ends[name] = time.monotonic() + COOLDOWNS[name]
@@ -150,19 +259,17 @@ class HunterApp(tk.Tk):
         now = time.monotonic()
         for name, end in self.cooldown_ends.items():
             remaining = max(0, int(end - now + 0.99))
-            if name in getattr(self, 'cooldown_vars', {}):
-                self.cooldown_vars[name].set('준비' if remaining == 0 else f'{remaining}초')
+            self.cooldown_vars[name].set('준비' if remaining == 0 else f'{remaining}초')
         self.after(250, self._tick)
 
 
 def set_windows_dpi_awareness():
-    """Make screen coordinates use physical pixels on mixed-DPI Windows displays."""
     import ctypes
     try:
-        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # PER_MONITOR_AWARE_V2
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     except Exception:
         try:
-            ctypes.windll.shcore.SetProcessDpiAwareness(2)  # PROCESS_PER_MONITOR_DPI_AWARE
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
         except Exception:
             try:
                 ctypes.windll.user32.SetProcessDPIAware()
@@ -172,5 +279,4 @@ def set_windows_dpi_awareness():
 
 def main():
     set_windows_dpi_awareness()
-    app = HunterApp()
-    app.mainloop()
+    HunterApp().mainloop()

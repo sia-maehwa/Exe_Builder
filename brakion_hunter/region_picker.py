@@ -16,12 +16,13 @@ class RegionPicker(tk.Toplevel):
         self.key = key
         self.profile_key = profile_key
         self.store = store
+        self.source_image = image.copy()
         self.original_size = image.size
         self.scale = min(1100 / image.width, 650 / image.height, 1.0)
-        image = image.resize((int(image.width * self.scale), int(image.height * self.scale)))
-        self.photo = ImageTk.PhotoImage(image)
-        ttk.Label(self, text='마우스로 영역을 드래그한 뒤 저장하세요.').pack(anchor='w', padx=8, pady=8)
-        self.canvas = tk.Canvas(self, width=image.width, height=image.height, cursor='crosshair')
+        display_image = image.resize((int(image.width * self.scale), int(image.height * self.scale)))
+        self.photo = ImageTk.PhotoImage(display_image)
+        ttk.Label(self, text='마우스로 영역을 드래그한 뒤 저장하세요. 체력바는 테두리와 글자를 제외한 내부 색상 영역을 선택하세요.').pack(anchor='w', padx=8, pady=8)
+        self.canvas = tk.Canvas(self, width=display_image.width, height=display_image.height, cursor='crosshair')
         self.canvas.pack(padx=8, pady=4)
         self.canvas.create_image(0, 0, image=self.photo, anchor='nw')
         self.start = None
@@ -56,7 +57,8 @@ class RegionPicker(tk.Toplevel):
         try:
             region = NormalizedRegion.from_pixels(self.box, self.original_size)
             self.store.set_region(self.profile_key, self.key, region)
-            self.master.status.set(f'{self.key} 영역을 저장했습니다.')
+            cropped = region.crop(self.source_image)
+            self.master.on_region_saved(self.key, cropped)
             self.destroy()
         except (TypeError, ValueError) as exc:
             messagebox.showerror('영역 저장 실패', str(exc), parent=self)
