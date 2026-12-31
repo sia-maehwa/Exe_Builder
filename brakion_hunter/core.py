@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from PIL import Image
+import numpy as np
 
 
 @dataclass(frozen=True)
@@ -121,7 +122,7 @@ class LocalOCR:
         if self._engine is None:
             from rapidocr_onnxruntime import RapidOCR
             self._engine = RapidOCR()
-        result, _ = self._engine(image.convert('RGB'))
+        result, _ = self._engine(np.asarray(image.convert('RGB')))
         if not result:
             return ''
         return ' '.join(str(item[1]) for item in result if len(item) > 1)
