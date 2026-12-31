@@ -11,6 +11,7 @@ Windows 10/11 x64 local screen-analysis prototype.
 - Visual health-bar fill estimation from a tightly cropped bar interior
 - Combat-state analysis: boss found, tracking, observed health decrease, target lost, and possible defeat
 - Manual cooldown records for Rampage (E) and Full Bloom (T)
+- User-configurable global shortcuts for starting/stopping screen analysis and emergency-stopping all analysis
 - PC-specific local profiles under `%LOCALAPPDATA%\\BrakionHunter`
 - GitHub Actions Windows EXE build
 
@@ -47,3 +48,13 @@ python -m unittest discover -s tests -v
 ## Build
 
 Push to `main` or manually trigger Actions → Build Windows EXE. The workflow uploads `BrakionHunter.exe` as an artifact.
+
+## Global shortcuts
+
+Default shortcuts (editable from **단축키 설정**):
+
+- \`Ctrl+Alt+F6\`: start combat-screen analysis
+- \`Ctrl+Alt+F7\`: stop combat-screen analysis
+- \`Ctrl+Alt+F8\`: emergency stop all screen analysis and preview
+
+These shortcuts control Brakion Hunter only. They do not send keystrokes to the target application.

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import queue
 import time
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -9,6 +10,8 @@ from PIL import ImageTk
 from .capture import DisplayInfo, capture_display, list_displays
 from .combat import BossTemplateTracker, CombatAnalyzer, HealthBarReader
 from .core import LocalOCR, ProfileStore, app_data_dir
+from .hotkeys import GlobalHotkeyManager, HotkeyConfigStore
+from .hotkey_dialog import HotkeySettingsDialog
 
 COOLDOWNS = {'맹습 (E)': 11, '낙화참 · 만개 (T)': 12}
 REGIONS = {
@@ -37,8 +40,15 @@ class HunterApp(tk.Tk):
         self.cooldown_ends: dict[str, float] = {}
         self.cooldown_vars: dict[str, tk.StringVar] = {}
         self.combat_monitoring = False
+        self.live = False
         self.monitor_interval_ms = 900
+        self.hotkey_events = queue.Queue()
+        self.hotkey_store = HotkeyConfigStore(app_data_dir() / 'hotkeys.json')
+        self.hotkey_config = self.hotkey_store.load()
+        self.hotkey_manager = GlobalHotkeyManager(self.hotkey_events)
+        self.hotkey_ok, self.hotkey_message = self.hotkey_manager.apply(self.hotkey_config)
         self.status = tk.StringVar(value='모니터를 선택하세요.')
+        self.hotkey_status = tk.StringVar(value=self.hotkey_message)
         self.timer_text = tk.StringVar(value='보스 타이머: 인식 대기')
         self.combat_state_text = tk.StringVar(value='전투 상태: 대기')
         self.combat_detail_text = tk.StringVar(value='전투 분석을 시작하면 인식 결과가 표시됩니다.')
@@ -46,6 +56,7 @@ class HunterApp(tk.Tk):
         self.health_text = tk.StringVar(value='보스 체력: 미측정')
         self._build()
         self.refresh_displays()
+        self.protocol('WM_DELETE_WINDOW', self._on_close)
         self.after(250, self._tick)
 
     def _build(self):
@@ -63,6 +74,7 @@ class HunterApp(tk.Tk):
         ttk.Button(display_bar, text='모니터 새로 검색', command=self.refresh_displays).pack(side='left')
         ttk.Button(display_bar, text='화면 캡처', command=self.capture_once).pack(side='left', padx=6)
         ttk.Button(display_bar, text='실시간 미리보기', command=self.toggle_live).pack(side='left')
+        ttk.Button(display_bar, text='단축키 설정', command=self.open_hotkey_settings).pack(side='left', padx=6)
 
         self.preview = ttk.Label(root, text='화면 미리보기가 여기에 표시됩니다.', anchor='center')
         self.preview.pack(fill='both', expand=True, pady=8)
@@ -96,6 +108,7 @@ class HunterApp(tk.Tk):
             self.cooldown_vars[name] = var
             ttk.Label(skill_box, textvariable=var, width=8).pack(side='left', padx=(0, 14))
         ttk.Label(root, textvariable=self.status).pack(anchor='w', pady=(8, 0))
+        ttk.Label(root, textvariable=self.hotkey_status, foreground='#555').pack(anchor='w')
         ttk.Label(root, text='참고: 화면 분석은 시각적 추정입니다. 게임 내부 데이터 접근 및 게임 입력 전송은 하지 않습니다.', foreground='#666').pack(anchor='w')
 
     def refresh_displays(self):
@@ -222,14 +235,60 @@ class HunterApp(tk.Tk):
             self.status.set(f'전투 분석 오류: {exc}')
             messagebox.showerror('전투 분석 오류', str(exc))
 
-    def toggle_combat_monitor(self):
-        self.combat_monitoring = not self.combat_monitoring
-        self.monitor_button.configure(text='전투 감시 중지' if self.combat_monitoring else '전투 감시 시작')
+    def start_combat_monitor(self):
         if self.combat_monitoring:
-            self.status.set('전투 감시 시작: 화면을 주기적으로 분석합니다.')
-            self._combat_tick()
+            return
+        self.combat_monitoring = True
+        self.monitor_button.configure(text='전투 감시 중지')
+        self.status.set('전투 분석 시작: 화면을 주기적으로 분석합니다.')
+        self._combat_tick()
+
+    def stop_combat_monitor(self):
+        self.combat_monitoring = False
+        self.monitor_button.configure(text='전투 감시 시작')
+        self.status.set('전투 분석을 중지했습니다.')
+
+    def toggle_combat_monitor(self):
+        if self.combat_monitoring:
+            self.stop_combat_monitor()
         else:
-            self.status.set('전투 감시를 중지했습니다.')
+            self.start_combat_monitor()
+
+    def open_hotkey_settings(self):
+        HotkeySettingsDialog(self, self.hotkey_config, self.apply_hotkey_settings)
+
+    def apply_hotkey_settings(self, config):
+        ok, message = self.hotkey_manager.apply(config)
+        if not ok:
+            self.hotkey_status.set(f'단축키 등록 실패: {message}')
+            messagebox.showerror('단축키 등록 실패', message, parent=self)
+            return False
+        self.hotkey_config = config
+        self.hotkey_store.save(config)
+        self.hotkey_status.set(message)
+        self.status.set('단축키 설정을 저장했습니다.')
+        return True
+
+    def _process_hotkey_events(self):
+        while True:
+            try:
+                action = self.hotkey_events.get_nowait()
+            except queue.Empty:
+                break
+            if action == 'start':
+                self.start_combat_monitor()
+            elif action == 'stop':
+                self.stop_combat_monitor()
+            elif action == 'emergency':
+                self.stop_combat_monitor()
+                self.live = False
+                self.status.set('비상 정지: 모든 화면 분석 및 미리보기를 중지했습니다.')
+
+    def _on_close(self):
+        self.combat_monitoring = False
+        self.live = False
+        self.hotkey_manager.stop()
+        self.destroy()
 
     def _combat_tick(self):
         if not self.combat_monitoring or not self.display:
@@ -256,6 +315,7 @@ class HunterApp(tk.Tk):
         self.status.set(f'{name} 사용 시각을 기록했습니다.')
 
     def _tick(self):
+        self._process_hotkey_events()
         now = time.monotonic()
         for name, end in self.cooldown_ends.items():
             remaining = max(0, int(end - now + 0.99))
