@@ -114,6 +114,32 @@ class ProfileStore:
         return NormalizedRegion(**raw) if raw else None
 
 
+class AppSettingsStore:
+    """Persists small UI preferences independently from monitor profiles."""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def load(self) -> dict[str, Any]:
+        defaults = {"always_on_top": False}
+        if not self.path.exists():
+            return defaults
+        try:
+            loaded = json.loads(self.path.read_text(encoding="utf-8"))
+            if not isinstance(loaded, dict):
+                return defaults
+            return {"always_on_top": bool(loaded.get("always_on_top", False))}
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            return defaults
+
+    def save(self, settings: dict[str, Any]) -> None:
+        payload = {"always_on_top": bool(settings.get("always_on_top", False))}
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(self.path)
+
+
 class LocalOCR:
     def __init__(self):
         self._engine = None

@@ -12,6 +12,7 @@ Windows 10/11 x64 local screen-analysis prototype.
 - Combat-state analysis: boss found, tracking, observed health decrease, target lost, and possible defeat
 - Manual cooldown records for Rampage (E) and Full Bloom (T)
 - User-configurable global shortcuts for starting/stopping screen analysis and emergency-stopping all analysis
+- Optional always-on-top window setting, persisted locally between launches
 - PC-specific local profiles under `%LOCALAPPDATA%\\BrakionHunter`
 - GitHub Actions Windows EXE build
 
@@ -58,3 +59,8 @@ Default shortcuts (editable from **단축키 설정**):
 - \`Ctrl+Alt+F8\`: emergency stop all screen analysis and preview
 
 These shortcuts control Brakion Hunter only. They do not send keystrokes to the target application.
+
+
+## Always on top
+
+Use the **항상 위에 표시** checkbox in the main toolbar to keep Brakion Hunter above other windows. The choice is saved in `%LOCALAPPDATA%\\BrakionHunter\\ui_settings.json` and restored on the next launch. It is off by default.

@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from brakion_hunter.core import NormalizedRegion, ProfileStore, parse_countdown
+from brakion_hunter.core import AppSettingsStore, NormalizedRegion, ProfileStore, parse_countdown
 
 
 class CoreTests(unittest.TestCase):
@@ -27,6 +27,26 @@ class CoreTests(unittest.TestCase):
             store.set_region('Monitor 1|1920x1080|1.00', 'boss_timer', NormalizedRegion(0.1, 0.1, 0.3, 0.2))
             loaded = ProfileStore(path)
             self.assertIsNotNone(loaded.get_region('Monitor 1|1920x1080|1.00', 'boss_timer'))
+
+
+    def test_ui_settings_default_is_off(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = AppSettingsStore(Path(directory) / "ui_settings.json")
+            self.assertFalse(store.load()["always_on_top"])
+
+    def test_ui_settings_persists_always_on_top(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ui_settings.json"
+            store = AppSettingsStore(path)
+            store.save({"always_on_top": True})
+            loaded = AppSettingsStore(path).load()
+            self.assertTrue(loaded["always_on_top"])
+
+    def test_ui_settings_handles_invalid_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ui_settings.json"
+            path.write_text("{broken", encoding="utf-8")
+            self.assertFalse(AppSettingsStore(path).load()["always_on_top"])
 
 
 if __name__ == '__main__':

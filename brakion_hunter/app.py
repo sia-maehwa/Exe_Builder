@@ -9,7 +9,7 @@ from PIL import ImageTk
 
 from .capture import DisplayInfo, capture_display, list_displays
 from .combat import BossTemplateTracker, CombatAnalyzer, HealthBarReader
-from .core import LocalOCR, ProfileStore, app_data_dir
+from .core import AppSettingsStore, LocalOCR, ProfileStore, app_data_dir
 from .hotkeys import GlobalHotkeyManager, HotkeyConfigStore
 from .hotkey_dialog import HotkeySettingsDialog
 
@@ -29,6 +29,9 @@ class HunterApp(tk.Tk):
         self.geometry('1180x850')
         self.minsize(920, 680)
         self.store = ProfileStore(app_data_dir() / 'profiles.json')
+        self.ui_settings = AppSettingsStore(app_data_dir() / 'ui_settings.json')
+        self.ui_config = self.ui_settings.load()
+        self.always_on_top_var = tk.BooleanVar(value=self.ui_config['always_on_top'])
         self.ocr = LocalOCR()
         self.health_reader = HealthBarReader()
         self.template_tracker = BossTemplateTracker()
@@ -55,6 +58,7 @@ class HunterApp(tk.Tk):
         self.target_text = tk.StringVar(value='대상 위치: 미확인')
         self.health_text = tk.StringVar(value='보스 체력: 미측정')
         self._build()
+        self.apply_always_on_top(self.always_on_top_var.get(), save=False)
         self.refresh_displays()
         self.protocol('WM_DELETE_WINDOW', self._on_close)
         self.after(250, self._tick)
@@ -75,6 +79,10 @@ class HunterApp(tk.Tk):
         ttk.Button(display_bar, text='화면 캡처', command=self.capture_once).pack(side='left', padx=6)
         ttk.Button(display_bar, text='실시간 미리보기', command=self.toggle_live).pack(side='left')
         ttk.Button(display_bar, text='단축키 설정', command=self.open_hotkey_settings).pack(side='left', padx=6)
+        ttk.Checkbutton(
+            display_bar, text='항상 위에 표시', variable=self.always_on_top_var,
+            command=self.toggle_always_on_top
+        ).pack(side='left', padx=6)
 
         self.preview = ttk.Label(root, text='화면 미리보기가 여기에 표시됩니다.', anchor='center')
         self.preview.pack(fill='both', expand=True, pady=8)
@@ -110,6 +118,23 @@ class HunterApp(tk.Tk):
         ttk.Label(root, textvariable=self.status).pack(anchor='w', pady=(8, 0))
         ttk.Label(root, textvariable=self.hotkey_status, foreground='#555').pack(anchor='w')
         ttk.Label(root, text='참고: 화면 분석은 시각적 추정입니다. 게임 내부 데이터 접근 및 게임 입력 전송은 하지 않습니다.', foreground='#666').pack(anchor='w')
+
+    def apply_always_on_top(self, enabled: bool, save: bool = True):
+        enabled = bool(enabled)
+        try:
+            self.attributes('-topmost', enabled)
+        except tk.TclError as exc:
+            self.status.set(f'항상 위에 표시 설정 실패: {exc}')
+            return False
+        if save:
+            self.ui_config['always_on_top'] = enabled
+            self.ui_settings.save(self.ui_config)
+        return True
+
+    def toggle_always_on_top(self):
+        enabled = self.always_on_top_var.get()
+        if self.apply_always_on_top(enabled):
+            self.status.set('항상 위에 표시를 켰습니다.' if enabled else '항상 위에 표시를 껐습니다.')
 
     def refresh_displays(self):
         self.displays = list_displays()
