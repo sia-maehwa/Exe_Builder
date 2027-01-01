@@ -4,7 +4,10 @@ Windows 10/11 x64 local screen-analysis prototype.
 
 ## Current features
 
-- Monitor enumeration and screen capture
+- Monitor enumeration and full-monitor capture fallback
+- Window enumeration and per-window capture through Windows Graphics Capture (WGC)
+- Background capture worker; analysis can continue while the main window is hidden to the system tray
+- System-tray controls to reopen or exit the app
 - Resolution-independent normalized screen regions
 - Local OCR of the boss name and countdown regions
 - Optional boss appearance template matching from a user-selected screenshot crop
@@ -64,3 +67,16 @@ These shortcuts control Brakion Hunter only. They do not send keystrokes to the 
 ## Always on top
 
 Use the **항상 위에 표시** checkbox in the main toolbar to keep Brakion Hunter above other windows. The choice is saved in `%LOCALAPPDATA%\\BrakionHunter\\ui_settings.json` and restored on the next launch. It is off by default.
+
+
+## Window capture and background mode (0.3.0)
+
+1. Select **창 단위** and press **창 새로 검색**.
+2. Select the target application window from **대상 창**. Window capture uses Windows Graphics Capture (WGC), so the capture is tied to the selected window rather than the full desktop.
+3. Capture a frame and configure the recognition regions. Window profiles are stored separately by window title and captured resolution; existing monitor profiles remain unchanged.
+4. Start **전투 감시**. The capture worker runs on a background thread. Live preview is optional; turning it off avoids unnecessary UI updates.
+5. Press **트레이로 숨기기** or close the main window. The app continues analysis in the system tray. Use the tray icon to reopen or exit.
+
+WGC requires Windows 10 version 1903 (build 18362) or later and 64-bit Python. On unsupported systems, select **모니터 전체** to use the original MSS capture path. A minimized or closed target window cannot provide current frames; restore it and search/select it again if capture stops.
+
+The application remains screen-analysis-only. It does not send keystrokes, mouse events, or other input to the target application.

@@ -4,3 +4,5 @@ numpy>=1.26,<3.0
 opencv-python-headless>=4.10,<5.0
 rapidocr-onnxruntime>=1.4.4,<2.0
 pyinstaller>=6.10,<7.0
+wgcapture==0.2.0; platform_system == "Windows"
+pystray>=0.19.5,<0.20

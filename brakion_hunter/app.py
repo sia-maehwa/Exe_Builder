@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import hashlib
 import queue
+import threading
 import time
 import tkinter as tk
 from tkinter import ttk, messagebox
-from PIL import ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
-from .capture import DisplayInfo, capture_display, list_displays
+from .capture import (
+    DisplayInfo, WindowInfo, FrameCaptureWorker, capture_target,
+    list_displays, list_windows, window_capture_supported,
+)
 from .combat import BossTemplateTracker, CombatAnalyzer, HealthBarReader
 from .core import AppSettingsStore, LocalOCR, ProfileStore, app_data_dir
 from .hotkeys import GlobalHotkeyManager, HotkeyConfigStore
@@ -25,9 +29,9 @@ REGIONS = {
 class HunterApp(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title('Brakion Hunter 0.2.0')
-        self.geometry('1180x850')
-        self.minsize(920, 680)
+        self.title('Brakion Hunter 0.3.0')
+        self.geometry('1120x780')
+        self.minsize(900, 640)
         self.store = ProfileStore(app_data_dir() / 'profiles.json')
         self.ui_settings = AppSettingsStore(app_data_dir() / 'ui_settings.json')
         self.ui_config = self.ui_settings.load()
@@ -38,6 +42,17 @@ class HunterApp(tk.Tk):
         self.combat = CombatAnalyzer('브라키온')
         self.displays: list[DisplayInfo] = []
         self.display: DisplayInfo | None = None
+        self.window_capture_supported = window_capture_supported()
+        self.capture_mode_var = tk.StringVar(value='창 단위' if self.window_capture_supported else '모니터 전체')
+        self.windows: list[WindowInfo] = []
+        self.selected_window: WindowInfo | None = None
+        self.capture_queue = queue.Queue(maxsize=2)
+        self.capture_worker: FrameCaptureWorker | None = None
+        self.capture_worker_target_key = None
+        self.capture_worker_interval: float | None = None
+        self.capture_poll_scheduled = False
+        self.tray_events = queue.Queue()
+        self.tray_icon = None
         self.frame = None
         self.preview_ref = None
         self.cooldown_ends: dict[str, float] = {}
@@ -60,6 +75,7 @@ class HunterApp(tk.Tk):
         self._build()
         self.apply_always_on_top(self.always_on_top_var.get(), save=False)
         self.refresh_displays()
+        self.refresh_windows()
         self.protocol('WM_DELETE_WINDOW', self._on_close)
         self.after(250, self._tick)
 
@@ -67,12 +83,33 @@ class HunterApp(tk.Tk):
         root = ttk.Frame(self, padding=12)
         root.pack(fill='both', expand=True)
         ttk.Label(root, text='BRAKION HUNTER', font=('Segoe UI', 20, 'bold')).pack(anchor='w')
-        ttk.Label(root, text='LOCAL COMBAT VISION · WINDOWS 10 / 11').pack(anchor='w', pady=(0, 10))
+        ttk.Label(root, text='LOCAL COMBAT VISION · WINDOWS 10 / 11').pack(anchor='w', pady=(0, 8))
+
+        target_bar = ttk.Frame(root)
+        target_bar.pack(fill='x', pady=4)
+        ttk.Label(target_bar, text='캡처 방식').pack(side='left', padx=(0, 6))
+        mode_values = ('창 단위', '모니터 전체')
+        self.capture_mode_combo = ttk.Combobox(
+            target_bar, textvariable=self.capture_mode_var, values=mode_values,
+            state='readonly', width=14
+        )
+        self.capture_mode_combo.pack(side='left', padx=(0, 10))
+        self.capture_mode_combo.bind('<<ComboboxSelected>>', self._capture_mode_changed)
+        ttk.Label(target_bar, text='대상 창').pack(side='left', padx=(0, 6))
+        self.window_var = tk.StringVar()
+        self.window_combo = ttk.Combobox(
+            target_bar, textvariable=self.window_var, state='readonly', width=46
+        )
+        self.window_combo.pack(side='left', padx=(0, 6))
+        self.window_combo.bind('<<ComboboxSelected>>', self._select_window)
+        ttk.Button(target_bar, text='창 새로 검색', command=self.refresh_windows).pack(side='left')
+        ttk.Button(target_bar, text='트레이로 숨기기', command=self.hide_to_tray).pack(side='right', padx=(6, 0))
 
         display_bar = ttk.Frame(root)
         display_bar.pack(fill='x', pady=4)
+        ttk.Label(display_bar, text='모니터').pack(side='left', padx=(0, 6))
         self.display_var = tk.StringVar()
-        self.combo = ttk.Combobox(display_bar, textvariable=self.display_var, state='readonly', width=48)
+        self.combo = ttk.Combobox(display_bar, textvariable=self.display_var, state='readonly', width=42)
         self.combo.pack(side='left', padx=(0, 8))
         self.combo.bind('<<ComboboxSelected>>', self._select_display)
         ttk.Button(display_bar, text='모니터 새로 검색', command=self.refresh_displays).pack(side='left')
@@ -84,7 +121,7 @@ class HunterApp(tk.Tk):
             command=self.toggle_always_on_top
         ).pack(side='left', padx=6)
 
-        self.preview = ttk.Label(root, text='화면 미리보기가 여기에 표시됩니다.', anchor='center')
+        self.preview = ttk.Label(root, text='선택한 창 또는 모니터의 미리보기가 여기에 표시됩니다.', anchor='center')
         self.preview.pack(fill='both', expand=True, pady=8)
 
         region_bar = ttk.LabelFrame(root, text='전투 인식 영역 설정', padding=8)
@@ -101,7 +138,7 @@ class HunterApp(tk.Tk):
         self.monitor_button.pack(side='left', padx=3)
         ttk.Button(actions, text='전투 상태 초기화', command=self.reset_combat).pack(side='left', padx=3)
         ttk.Label(combat_box, textvariable=self.combat_state_text, font=('Segoe UI', 15, 'bold')).pack(anchor='w', pady=(8, 2))
-        ttk.Label(combat_box, textvariable=self.combat_detail_text, wraplength=1080).pack(anchor='w')
+        ttk.Label(combat_box, textvariable=self.combat_detail_text, wraplength=1060).pack(anchor='w')
         metrics = ttk.Frame(combat_box)
         metrics.pack(fill='x', pady=(6, 0))
         ttk.Label(metrics, textvariable=self.health_text).pack(side='left', padx=(0, 20))
@@ -117,7 +154,11 @@ class HunterApp(tk.Tk):
             ttk.Label(skill_box, textvariable=var, width=8).pack(side='left', padx=(0, 14))
         ttk.Label(root, textvariable=self.status).pack(anchor='w', pady=(8, 0))
         ttk.Label(root, textvariable=self.hotkey_status, foreground='#555').pack(anchor='w')
-        ttk.Label(root, text='참고: 화면 분석은 시각적 추정입니다. 게임 내부 데이터 접근 및 게임 입력 전송은 하지 않습니다.', foreground='#666').pack(anchor='w')
+        ttk.Label(
+            root,
+            text='화면 분석은 시각적 추정이며, 게임 내부 데이터 접근이나 게임 입력 전송은 하지 않습니다.',
+            foreground='#666'
+        ).pack(anchor='w')
 
     def apply_always_on_top(self, enabled: bool, save: bool = True):
         enabled = bool(enabled)
@@ -152,10 +193,101 @@ class HunterApp(tk.Tk):
             self.display = self.displays[index]
             self.status.set(f'{self.display.name}: {self.display.width}×{self.display.height}')
 
+    def refresh_windows(self):
+        if not self.window_capture_supported:
+            self.window_combo['values'] = ()
+            self.window_var.set('')
+            self.selected_window = None
+            if self.capture_mode_var.get() == '창 단위':
+                self.status.set('이 Windows 환경에서는 창 단위 캡처를 사용할 수 없습니다. 모니터 전체를 선택하세요.')
+            return
+        try:
+            windows = [
+                item for item in list_windows()
+                if item.title and 'brakion hunter' not in item.title.casefold()
+            ]
+        except Exception as exc:
+            self.windows = []
+            self.selected_window = None
+            self.window_combo['values'] = ()
+            self.window_var.set('')
+            self.status.set(f'창 목록을 가져오지 못했습니다: {exc}')
+            return
+
+        windows.sort(key=lambda item: (0 if 'roblox' in item.title.casefold() else 1, item.title.casefold()))
+        previous_title = self.selected_window.title if self.selected_window else None
+        self.windows = windows
+        labels = [item.label for item in windows]
+        self.window_combo['values'] = labels
+        if not windows:
+            self.selected_window = None
+            self.window_var.set('')
+            self.status.set('캡처할 창이 없습니다. 대상 프로그램을 실행한 뒤 창 새로 검색을 누르세요.')
+            return
+
+        index = next((i for i, item in enumerate(windows) if item.title == previous_title), 0)
+        self.window_combo.current(index)
+        self.selected_window = windows[index]
+        if self.capture_mode_var.get() == '창 단위':
+            self.status.set(f'창 선택됨: {self.selected_window.title}')
+
+    def _select_window(self, _event=None):
+        index = self.window_combo.current()
+        if 0 <= index < len(self.windows):
+            self.selected_window = self.windows[index]
+            self.status.set(f'캡처 대상 창: {self.selected_window.title}')
+            if self.live or self.combat_monitoring:
+                self._ensure_capture_worker()
+
+    def _capture_mode_changed(self, _event=None):
+        if self.capture_mode_var.get() == '창 단위':
+            if not self.window_capture_supported:
+                self.capture_mode_var.set('모니터 전체')
+                messagebox.showwarning(
+                    '창 단위 캡처 미지원',
+                    'Windows Graphics Capture를 사용할 수 없습니다. Windows 10 1903 이상 환경에서 다시 시도하거나 모니터 캡처를 사용하세요.',
+                    parent=self
+                )
+                return
+            if not self.windows:
+                self.refresh_windows()
+        self.status.set(f'캡처 방식 변경: {self.capture_mode_var.get()}')
+        if self.live or self.combat_monitoring:
+            self._ensure_capture_worker()
+
+
+
     def _profile_key(self) -> str:
+        if self.capture_mode_var.get() == '창 단위':
+            if not self.selected_window:
+                raise RuntimeError('먼저 캡처할 창을 선택하세요.')
+            if self.frame is None:
+                raise RuntimeError('먼저 창 화면을 캡처하세요.')
+            return self.store.key(
+                f'Window:{self.selected_window.title}',
+                self.frame.width,
+                self.frame.height,
+                1.0
+            )
         if not self.display:
             raise RuntimeError('먼저 모니터를 선택하세요.')
         return self.store.key(self.display.name, self.display.width, self.display.height, 1.0)
+
+    def _current_target(self):
+        if self.capture_mode_var.get() == '창 단위':
+            if not self.selected_window:
+                raise RuntimeError('캡처할 창이 선택되지 않았습니다. 창 새로 검색을 눌러주세요.')
+            return self.selected_window
+        if not self.display:
+            raise RuntimeError('먼저 모니터를 선택하세요.')
+        return self.display
+
+    def _target_key(self, target):
+        if isinstance(target, WindowInfo):
+            return ('window', target.hwnd)
+        return ('display', target.index)
+
+
 
     def _template_path(self):
         key = hashlib.sha1(self._profile_key().encode('utf-8')).hexdigest()[:16]
@@ -173,35 +305,75 @@ class HunterApp(tk.Tk):
             self.status.set(f'{key} 인식 영역 저장 완료')
 
     def capture_once(self):
-        if not self.display:
-            return
-        self.frame = capture_display(self.display)
-        self._show_preview()
-        self.status.set(f'캡처 완료: {self.frame.width}×{self.frame.height}')
+        try:
+            self.frame = capture_target(self._current_target())
+            self._show_preview()
+            self.status.set(f'캡처 완료: {self.frame.width}×{self.frame.height}')
+        except Exception as exc:
+            self.status.set(f'캡처 오류: {exc}')
+            messagebox.showerror('화면 캡처 오류', str(exc), parent=self)
 
     def _show_preview(self):
         if self.frame is None:
             return
         image = self.frame.copy()
-        image.thumbnail((1080, 500))
+        image.thumbnail((1060, 440))
         self.preview_ref = ImageTk.PhotoImage(image)
         self.preview.configure(image=self.preview_ref, text='')
 
     def toggle_live(self):
-        self.live = not getattr(self, 'live', False)
+        self.live = not self.live
         self.status.set('실시간 미리보기 실행 중' if self.live else '실시간 미리보기 중지')
-        if self.live:
-            self._live_tick()
+        if self.live or self.combat_monitoring:
+            self._ensure_capture_worker()
+        else:
+            self._stop_capture_worker()
 
-    def _live_tick(self):
-        if not self.live or not self.display:
+    def _ensure_capture_worker(self):
+        if not (self.live or self.combat_monitoring):
+            self._stop_capture_worker()
             return
         try:
-            self.frame = capture_display(self.display)
-            self._show_preview()
+            target = self._current_target()
         except Exception as exc:
-            self.status.set(f'캡처 오류: {exc}')
-        self.after(700, self._live_tick)
+            self.status.set(str(exc))
+            return
+
+        target_key = self._target_key(target)
+        interval = 0.20 if self.live else self.monitor_interval_ms / 1000.0
+        if self.capture_worker and (
+            self.capture_worker_target_key != target_key
+            or self.capture_worker_interval != interval
+            or not self.capture_worker.is_alive()
+        ):
+            self._stop_capture_worker()
+
+        if self.capture_worker is None:
+            self.capture_worker = FrameCaptureWorker(
+                target, self.capture_queue, interval_seconds=interval
+            )
+            self.capture_worker_target_key = target_key
+            self.capture_worker_interval = interval
+            self.capture_worker.start()
+
+        if not self.capture_poll_scheduled:
+            self.capture_poll_scheduled = True
+            self.after(80, self._poll_capture_queue)
+
+    def _stop_capture_worker(self):
+        worker = self.capture_worker
+        self.capture_worker = None
+        self.capture_worker_target_key = None
+        self.capture_worker_interval = None
+        if worker:
+            worker.stop()
+        while True:
+            try:
+                self.capture_queue.get_nowait()
+            except queue.Empty:
+                break
+
+
 
     def pick_region(self, key: str):
         if self.frame is None:
@@ -226,6 +398,9 @@ class HunterApp(tk.Tk):
             self.capture_once()
         if self.frame is None:
             return
+        self._analyze_frame(show_dialog=True)
+
+    def _analyze_frame(self, show_dialog=False):
         try:
             name_text = self._read_region_text('boss_name')
             timer_text = self._read_region_text('boss_timer')
@@ -233,7 +408,10 @@ class HunterApp(tk.Tk):
             if timer_text:
                 from .core import parse_countdown
                 timer_seconds = parse_countdown(timer_text)
-            self.timer_text.set(f'보스 타이머: {timer_text or "미인식"}' + (f' ({timer_seconds}초)' if timer_seconds is not None else ''))
+            self.timer_text.set(
+                f'보스 타이머: {timer_text or "미인식"}'
+                + (f' ({timer_seconds}초)' if timer_seconds is not None else '')
+            )
 
             hp_ratio = None
             hp_region = self.store.get_region(self._profile_key(), 'boss_hp')
@@ -249,35 +427,47 @@ class HunterApp(tk.Tk):
             template = self.template_tracker.match(self.frame)
             result = self.combat.analyze(name_text, hp_ratio, template)
             self.combat_state_text.set(f'전투 상태: {result.state.value}')
-            self.combat_detail_text.set(f'{result.recommendation}  |  {result.details}  |  이름 OCR: {name_text or "미인식"}  |  템플릿 점수: {result.template_score:.3f}')
+            self.combat_detail_text.set(
+                f'{result.recommendation}  |  {result.details}  |  '
+                f'이름 OCR: {name_text or "미인식"}  |  템플릿 점수: {result.template_score:.3f}'
+            )
             if template.found and template.box:
                 x, y, w, h = template.box
-                self.target_text.set(f'대상 위치: 중심 ({x + w // 2}, {y + h // 2}) px · 일치도 {template.score:.3f}')
+                self.target_text.set(
+                    f'대상 위치: 중심 ({x + w // 2}, {y + h // 2}) px · 일치도 {template.score:.3f}'
+                )
             else:
                 self.target_text.set('대상 위치: 템플릿 미검출')
             self.status.set('화면 전투 분석 완료')
         except Exception as exc:
             self.status.set(f'전투 분석 오류: {exc}')
-            messagebox.showerror('전투 분석 오류', str(exc))
+            if show_dialog:
+                messagebox.showerror('전투 분석 오류', str(exc), parent=self)
+
+
 
     def start_combat_monitor(self):
         if self.combat_monitoring:
             return
         self.combat_monitoring = True
         self.monitor_button.configure(text='전투 감시 중지')
-        self.status.set('전투 분석 시작: 화면을 주기적으로 분석합니다.')
-        self._combat_tick()
+        self.status.set('전투 분석 시작: 선택한 캡처 대상만 백그라운드에서 수집합니다.')
+        self._ensure_capture_worker()
 
     def stop_combat_monitor(self):
         self.combat_monitoring = False
         self.monitor_button.configure(text='전투 감시 시작')
         self.status.set('전투 분석을 중지했습니다.')
+        if not self.live:
+            self._stop_capture_worker()
 
     def toggle_combat_monitor(self):
         if self.combat_monitoring:
             self.stop_combat_monitor()
         else:
             self.start_combat_monitor()
+
+
 
     def open_hotkey_settings(self):
         HotkeySettingsDialog(self, self.hotkey_config, self.apply_hotkey_settings)
@@ -307,25 +497,113 @@ class HunterApp(tk.Tk):
             elif action == 'emergency':
                 self.stop_combat_monitor()
                 self.live = False
-                self.status.set('비상 정지: 모든 화면 분석 및 미리보기를 중지했습니다.')
+                self._stop_capture_worker()
+                self.status.set('비상 정지: 화면 캡처·분석·미리보기를 중지했습니다.')
+
+    def _ensure_tray(self):
+        if self.tray_icon is not None:
+            return
+        import pystray
+
+        icon_image = Image.new('RGBA', (64, 64), (24, 36, 54, 255))
+        draw = ImageDraw.Draw(icon_image)
+        draw.rounded_rectangle((7, 7, 57, 57), radius=12, fill=(48, 104, 160, 255))
+        draw.text((22, 15), 'B', fill=(255, 255, 255, 255))
+
+        self.tray_icon = pystray.Icon(
+            'BrakionHunter',
+            icon_image,
+            'Brakion Hunter',
+            menu=pystray.Menu(
+                pystray.MenuItem(
+                    '창 열기',
+                    lambda _icon, _item: self.tray_events.put('show'),
+                    default=True
+                ),
+                pystray.MenuItem(
+                    '프로그램 종료',
+                    lambda _icon, _item: self.tray_events.put('quit')
+                )
+            )
+        )
+        threading.Thread(target=self.tray_icon.run, daemon=True).start()
+
+    def hide_to_tray(self):
+        try:
+            self._ensure_tray()
+            self.withdraw()
+            self.status.set('트레이에서 실행 중입니다. 아이콘 메뉴에서 창을 다시 열 수 있습니다.')
+        except Exception as exc:
+            messagebox.showerror('트레이 전환 실패', str(exc), parent=self)
+
+    def _show_from_tray(self):
+        self.deiconify()
+        self.lift()
+        try:
+            self.focus_force()
+        except tk.TclError:
+            pass
+
+    def _process_tray_events(self):
+        while True:
+            try:
+                action = self.tray_events.get_nowait()
+            except queue.Empty:
+                break
+            if action == 'show':
+                self._show_from_tray()
+            elif action == 'quit':
+                self._quit_app()
 
     def _on_close(self):
+        self.hide_to_tray()
+
+    def _quit_app(self):
         self.combat_monitoring = False
         self.live = False
+        self._stop_capture_worker()
         self.hotkey_manager.stop()
+        if self.tray_icon is not None:
+            try:
+                self.tray_icon.stop()
+            except Exception:
+                pass
         self.destroy()
 
-    def _combat_tick(self):
-        if not self.combat_monitoring or not self.display:
-            return
-        try:
-            self.frame = capture_display(self.display)
-            self._show_preview()
-            self.analyze_current_frame()
-        except Exception as exc:
-            self.status.set(f'전투 감시 오류: {exc}')
-        if self.combat_monitoring:
-            self.after(self.monitor_interval_ms, self._combat_tick)
+    def _poll_capture_queue(self):
+        self.capture_poll_scheduled = False
+        latest_frame = None
+        latest_error = None
+        while True:
+            try:
+                kind, payload = self.capture_queue.get_nowait()
+            except queue.Empty:
+                break
+            if kind == 'frame':
+                latest_frame = payload
+            elif kind == 'error':
+                latest_error = payload
+
+        if latest_frame is not None:
+            self.frame = latest_frame
+            if self.live:
+                self._show_preview()
+            if self.combat_monitoring:
+                self._analyze_frame(show_dialog=False)
+        elif latest_error:
+            self.status.set(f'캡처 대기/오류: {latest_error}')
+
+        if self.live or self.combat_monitoring:
+            if self.capture_worker is not None and not self.capture_worker.is_alive():
+                self.status.set('캡처 작업이 종료되었습니다. 대상을 확인한 뒤 다시 시작하세요.')
+                self.capture_worker = None
+                self.capture_worker_target_key = None
+            self.capture_poll_scheduled = True
+            self.after(100, self._poll_capture_queue)
+        else:
+            self._stop_capture_worker()
+
+
 
     def reset_combat(self):
         self.combat = CombatAnalyzer('브라키온')
@@ -341,6 +619,7 @@ class HunterApp(tk.Tk):
 
     def _tick(self):
         self._process_hotkey_events()
+        self._process_tray_events()
         now = time.monotonic()
         for name, end in self.cooldown_ends.items():
             remaining = max(0, int(end - now + 0.99))
