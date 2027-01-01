@@ -214,3 +214,31 @@ def build_compact_ui(self) -> None:
         style="Muted.TLabel", justify="left"
     )
     self.notice_label.pack(anchor="w", fill="x")
+
+
+
+def install_compact_ui(app_class) -> None:
+    """Install the compact builder and connect the display-only health/status meters."""
+    import re
+    from .combat import CombatState
+
+    app_class._build = build_compact_ui
+    original_analyze = app_class._analyze_frame
+    original_reset = app_class.reset_combat
+
+    def analyze_with_compact_meters(self, show_dialog=False):
+        original_analyze(self, show_dialog=show_dialog)
+        match = re.search(r"([0-9]+(?:\.[0-9]+)?)%", self.health_text.get())
+        self.hp_bar.configure(value=float(match.group(1)) if match else 0)
+        state_name = self.combat_state_text.get().split(":", 1)[-1].strip()
+        state = next((item for item in CombatState if item.value == state_name), None)
+        if state is not None:
+            self.state_label.configure(foreground=theme.state_color(state))
+
+    def reset_with_compact_meters(self):
+        original_reset(self)
+        self.hp_bar.configure(value=0)
+        self.state_label.configure(foreground=theme.state_color(CombatState.WAITING))
+
+    app_class._analyze_frame = analyze_with_compact_meters
+    app_class.reset_combat = reset_with_compact_meters
