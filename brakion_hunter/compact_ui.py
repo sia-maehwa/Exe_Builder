@@ -6,8 +6,10 @@ from tkinter import ttk
 from PIL import ImageTk
 
 from . import theme
-from .app import COOLDOWNS, REGIONS, VERSION
+from .app import COOLDOWNS, REGIONS
 from .icon import render_icon
+
+VERSION = "0.3.0"
 
 REGION_SHORT = {
     "boss_name": "보스 이름 OCR",
