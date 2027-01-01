@@ -4,12 +4,14 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from PIL import ImageTk
 
+from . import theme
 from .core import NormalizedRegion, ProfileStore
 
 
 class RegionPicker(tk.Toplevel):
     def __init__(self, master, image, key: str, profile_key: str, store: ProfileStore):
         super().__init__(master)
+        theme.prepare_window(self)
         self.title(f'인식 영역 지정: {key}')
         self.transient(master)
         self.grab_set()
@@ -18,12 +20,19 @@ class RegionPicker(tk.Toplevel):
         self.store = store
         self.source_image = image.copy()
         self.original_size = image.size
-        self.scale = min(1100 / image.width, 650 / image.height, 1.0)
+        self.scale = min(960 / image.width, 560 / image.height, 1.0)
         display_image = image.resize((int(image.width * self.scale), int(image.height * self.scale)))
         self.photo = ImageTk.PhotoImage(display_image)
-        ttk.Label(self, text='마우스로 영역을 드래그한 뒤 저장하세요. 체력바는 테두리와 글자를 제외한 내부 색상 영역을 선택하세요.').pack(anchor='w', padx=8, pady=8)
-        self.canvas = tk.Canvas(self, width=display_image.width, height=display_image.height, cursor='crosshair')
-        self.canvas.pack(padx=8, pady=4)
+        ttk.Label(
+            self,
+            text='마우스로 영역을 드래그한 뒤 저장하세요. 체력바는 테두리와 글자를 제외한 내부 색상 영역을 선택하세요.',
+            style='Muted.TLabel', wraplength=max(320, display_image.width), justify='left'
+        ).pack(anchor='w', padx=10, pady=(10, 6))
+        self.canvas = tk.Canvas(
+            self, width=display_image.width, height=display_image.height, cursor='crosshair',
+            bg='#0b0e13', highlightthickness=1, highlightbackground=theme.BORDER
+        )
+        self.canvas.pack(padx=10, pady=4)
         self.canvas.create_image(0, 0, image=self.photo, anchor='nw')
         self.start = None
         self.rect = None
@@ -32,15 +41,15 @@ class RegionPicker(tk.Toplevel):
         self.canvas.bind('<B1-Motion>', self._drag)
         self.canvas.bind('<ButtonRelease-1>', self._up)
         buttons = ttk.Frame(self)
-        buttons.pack(fill='x', padx=8, pady=8)
-        ttk.Button(buttons, text='저장', command=self._save).pack(side='right')
-        ttk.Button(buttons, text='취소', command=self.destroy).pack(side='right', padx=6)
+        buttons.pack(fill='x', padx=10, pady=(6, 10))
+        ttk.Button(buttons, text='저장', style='Accent.TButton', command=self._save).pack(side='right')
+        ttk.Button(buttons, text='취소', style='Small.TButton', command=self.destroy).pack(side='right', padx=6)
 
     def _down(self, event):
         self.start = (event.x, event.y)
         if self.rect:
             self.canvas.delete(self.rect)
-        self.rect = self.canvas.create_rectangle(event.x, event.y, event.x, event.y, outline='#00aa77', width=2)
+        self.rect = self.canvas.create_rectangle(event.x, event.y, event.x, event.y, outline=theme.ACCENT, width=2)
 
     def _drag(self, event):
         if self.start and self.rect:
