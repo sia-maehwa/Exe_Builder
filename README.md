@@ -80,3 +80,8 @@ Use the **항상 위에 표시** checkbox in the main toolbar to keep Brakion Hu
 WGC requires Windows 10 version 1903 (build 18362) or later and 64-bit Python. On unsupported systems, select **모니터 전체** to use the original MSS capture path. A minimized or closed target window cannot provide current frames; restore it and search/select it again if capture stops.
 
 The application remains screen-analysis-only. It does not send keystrokes, mouse events, or other input to the target application.
+
+
+## Design and icon
+
+The window uses a compact dark theme (`brakion_hunter/theme.py`) shared by the main window, the shortcut dialog, and the region picker. The combat state is colour-coded and the boss health estimate is also shown as a bar. The app, tray, and EXE icons are drawn in code (`brakion_hunter/icon.py`), so they always match. `python -m brakion_hunter.icon assets/app.ico` regenerates the multi-size `.ico` used by the EXE build.
