@@ -23,7 +23,7 @@ class IconTests(unittest.TestCase):
             path = save_ico(Path(folder) / 'nested' / 'app.ico')
             self.assertTrue(path.exists())
             with Image.open(path) as icon:
-                self.assertEqual(set(icon.ico.sizes()), set(iCO_SIZES))
+                self.assertEqual(set(icon.ico.sizes()), set(ICO_SIZES))
 
 
 if __name__ == '__main__':
